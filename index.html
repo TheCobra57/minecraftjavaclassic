@@ -4639,6 +4639,68 @@ function inBounds(x, y, z) {
   return y >= 0 && y < WORLD_HEIGHT;
 }
 
+// ===== SINGLE-WORLD SAVE (localStorage) =====
+// Stores the seed plus only the blocks that changed. Terrain is rebuilt from the seed.
+const WorldSave = {
+  KEY: 'mc_world_v1',
+  seed: Math.random() * 10000,
+  player: null,       // position, items and stats
+  edits: {},          // "cx,cz" -> { index: [block, ladder, door, doorOpen, water] }
+  restoredWater: [],  // handed to the water simulation on its next tick
+  timer: null,
+  blocked: false,     // true if an existing save is unreadable: never overwrite it
+  warned: false,
+  load() {
+    try {
+      const raw = localStorage.getItem(this.KEY);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (typeof d.seed !== 'number' || !d.edits) throw new Error('bad save');
+        this.seed = d.seed; this.edits = d.edits; this.player = d.player || null;
+      } else {
+        this.flush();  // save the new seed immediately
+      }
+    } catch (e) { this.blocked = true; console.error('World save could not be loaded', e); }
+  },
+  record(chunk, i) {
+    const key = chunk.cx + ',' + chunk.cz;
+    (this.edits[key] || (this.edits[key] = {}))[i] = [chunk.data[i], chunk.ladderMeta[i],
+      chunk.doorMeta[i], chunk.doorOpenMeta[i], chunk.waterFlowMeta[i]];
+    if (!this.timer) this.timer = setTimeout(() => this.flush(), 500);
+  },
+  has(chunk, i) {
+    const c = this.edits[chunk.cx + ',' + chunk.cz];
+    return !!c && i in c;
+  },
+  apply(chunk) {
+    const c = this.edits[chunk.cx + ',' + chunk.cz];
+    if (!c) return;
+    for (const k in c) {
+      const i = Number(k), v = c[k];
+      chunk.data[i] = v[0]; chunk.ladderMeta[i] = v[1]; chunk.doorMeta[i] = v[2];
+      chunk.doorOpenMeta[i] = v[3]; chunk.waterFlowMeta[i] = v[4];
+      if (v[0] === B_WATER || v[0] === B_WATER_FLOWING) {
+        this.restoredWater.push([chunk.originX + i % CHUNK_SIZE,
+          Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE)),
+          chunk.originZ + Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE]);
+      }
+    }
+  },
+  flush() {
+    clearTimeout(this.timer); this.timer = null;
+    if (this.blocked) return;
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify({ seed: this.seed, edits: this.edits, player: this.player }));
+    } catch (e) {
+      console.error('World save failed', e);
+      if (!this.warned) { this.warned = true; alert('Could not save the world (browser storage full or blocked).'); }
+    }
+  },
+};
+WorldSave.load();
+window.addEventListener('pagehide', () => { if (WorldSave.timer) WorldSave.flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && WorldSave.timer) WorldSave.flush(); });
+
 /** A single chunk. Holds its own voxel data and (when loaded) its Three.js
  *  mesh(es). Each chunk may produce TWO meshes: one opaque and one transparent
  *  (for glass, etc.) — this is necessary because transparent geometry must be
@@ -4733,58 +4795,16 @@ class Chunk {
 // ============================================================
 //  INDEXEDDB PERSISTENCE — stores evicted chunk data on disk
 // ---------------------------------------------------------------------------
-//  The in-memory savedChunks Map is capped at 100 entries (LRU). When it
+//  Only the seed and changed blocks are saved (see WorldSave).
 //  overflows, the oldest entries are flushed to IndexedDB. On chunk load,
 //  we check the in-memory cache first (instant), then async-load from IDB.
 //  This bounds RAM usage while providing infinite persistent world storage.
 // ============================================================
 
-let _idb = null;
-function idbOpen() {
-  return new Promise((resolve) => {
-    if (_idb) { resolve(_idb); return; }
-    const req = indexedDB.open('minecraft_world', 1);
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains('chunks')) {
-        db.createObjectStore('chunks');
-      }
-    };
-    req.onsuccess = (e) => { _idb = e.target.result; resolve(_idb); };
-    req.onerror = () => { resolve(null); };
-  });
-}
-
-async function idbSet(key, data) {
-  const db = await idbOpen();
-  if (!db) return;
-  return new Promise((resolve) => {
-    const tx = db.transaction('chunks', 'readwrite');
-    tx.objectStore('chunks').put(data, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
-  });
-}
-
-async function idbGet(key) {
-  const db = await idbOpen();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    const tx = db.transaction('chunks', 'readonly');
-    const req = tx.objectStore('chunks').get(key);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => resolve(null);
-  });
-}
-
 class ChunkStore {
   constructor() {
     /** Map of "cx,cz" → Chunk (active chunks in memory). */
     this.chunks = new Map();
-    /** LRU cache of recently-evicted chunk data (max 100 entries).
-     *  Acts as a fast sync-lookup layer over IndexedDB. */
-    this.savedChunks = new Map();
-    this.SAVED_CACHE_MAX = 100;
   }
 
   /** Get or create the Chunk that owns world-space voxel (x,y,z).
@@ -4798,43 +4818,9 @@ class ChunkStore {
     let chunk = this.chunks.get(key);
     if (!chunk) {
       chunk = new Chunk(cx, cz);
-      // Check in-memory LRU cache first (instant)
-      const saved = this.savedChunks.get(key);
-      if (saved) {
-        chunk.deserialize(saved);
-        // LRU: move to end (most recently used)
-        this.savedChunks.delete(key);
-        this.savedChunks.set(key, saved);
-      } else {
-        // Not in cache — async-check IndexedDB. If found, overwrite the
-        // chunk data and flag it dirty so the mesh rebuilds with the
-        // correct (saved) state instead of the Perlin-generated state.
-        idbGet(key).then((idbData) => {
-          if (idbData && this.chunks.has(key)) {
-            const c = this.chunks.get(key);
-            c.deserialize(idbData);
-            c.dirty = true;
-            chunkManager.flushDirty();
-          }
-        });
-      }
       this.chunks.set(key, chunk);
     }
     return chunk;
-  }
-
-  /** Save a chunk to the LRU cache + flush to IndexedDB if cache is full. */
-  _saveChunk(key, chunk) {
-    if (this.savedChunks.size >= this.SAVED_CACHE_MAX) {
-      // Evict oldest entry to IndexedDB
-      const oldestKey = this.savedChunks.keys().next().value;
-      const oldestData = this.savedChunks.get(oldestKey);
-      this.savedChunks.delete(oldestKey);
-      idbSet(oldestKey, oldestData);  // fire-and-forget async write
-    }
-    this.savedChunks.set(key, chunk.serialize());
-    // Also write to IndexedDB (fire-and-forget) for permanent persistence.
-    idbSet(key, chunk.serialize());
   }
 
   /** Generate a chunk's voxel data on first access (lazy terrain gen).
@@ -4850,6 +4836,7 @@ class ChunkStore {
     this._generateData(chunk);
     this._placeOres(chunk);
     this._placeTrees(chunk);
+    WorldSave.apply(chunk);  // player's changes go on top of generated terrain
     chunk.dirty = true;
   }
 
@@ -5159,6 +5146,7 @@ class ChunkStore {
       untrackWater(x, y, z);
     }
     chunk.setLocal(lx, y, lz, b);
+    WorldSave.record(chunk, chunk._idx(lx, y, lz));
     if (b === B_WATER || b === B_WATER_FLOWING) {
       trackWater(x, y, z);
     }
@@ -5193,6 +5181,7 @@ class ChunkStore {
     const lx = x - chunk.originX;
     const lz = z - chunk.originZ;
     chunk.ladderMeta[chunk._idx(lx, y, lz)] = dir;
+    WorldSave.record(chunk, chunk._idx(lx, y, lz));
   }
 
   /** Get ladder orientation at world (x,y,z). Returns 0 by default. */
@@ -5216,6 +5205,7 @@ class ChunkStore {
     const lx = x - chunk.originX;
     const lz = z - chunk.originZ;
     chunk.doorMeta[chunk._idx(lx, y, lz)] = facing;
+    WorldSave.record(chunk, chunk._idx(lx, y, lz));
   }
 
   /** Get door facing at world (x,y,z). Returns 0 by default. */
@@ -5237,6 +5227,7 @@ class ChunkStore {
     const lx = x - chunk.originX;
     const lz = z - chunk.originZ;
     chunk.doorOpenMeta[chunk._idx(lx, y, lz)] = open ? 1 : 0;
+    WorldSave.record(chunk, chunk._idx(lx, y, lz));
     chunk.dirty = true;
   }
 
@@ -5261,6 +5252,7 @@ class ChunkStore {
     const lx = x - chunk.originX;
     const lz = z - chunk.originZ;
     chunk.waterFlowMeta[chunk._idx(lx, y, lz)] = distance;
+    WorldSave.record(chunk, chunk._idx(lx, y, lz));
   }
 
   /** Get water flow distance at world (x,y,z). Returns 0 (source) by default. */
@@ -5280,7 +5272,7 @@ class ChunkStore {
 //  Classic Perlin noise with a permutation table seeded at startup.
 //  Returns values in approximately [-1.0, 1.0] for any (x, z).
 // ============================================================
-const PERLIN_SEED = Math.random() * 10000;
+const PERLIN_SEED = WorldSave.seed;
 
 // Build a permutation table from the seed (deterministic per session).
 const _perm = new Uint8Array(512);
@@ -5811,7 +5803,7 @@ function placeTreeIntoStore(store, x, y, z) {
       const c = store.chunkAt(x, z);
       store._ensureDataOnly(c);
       const lx = x - c.originX, lz = z - c.originZ;
-      c.data[c._idx(lx, y + i, lz)] = B_OAK_LOG;
+      if (!WorldSave.has(c, c._idx(lx, y + i, lz))) c.data[c._idx(lx, y + i, lz)] = B_OAK_LOG;
     }
   }
   // Leaves: 3 layers, r=2 then r=2 then r=1
@@ -5833,7 +5825,7 @@ function placeTreeIntoStore(store, x, y, z) {
         const c = store.chunkAt(lx, lz);
         store._ensureDataOnly(c);
         const localX = lx - c.originX, localZ = lz - c.originZ;
-        if (c.data[c._idx(localX, ly, localZ)] === B_AIR) {
+        if (c.data[c._idx(localX, ly, localZ)] === B_AIR && !WorldSave.has(c, c._idx(localX, ly, localZ))) {
           c.data[c._idx(localX, ly, localZ)] = B_LEAVES;
         }
       }
@@ -5844,7 +5836,7 @@ function placeTreeIntoStore(store, x, y, z) {
     const c = store.chunkAt(x, z);
     store._ensureDataOnly(c);
     const lx = x - c.originX, lz = z - c.originZ;
-    if (c.data[c._idx(lx, topY + 2, lz)] === B_AIR) {
+    if (c.data[c._idx(lx, topY + 2, lz)] === B_AIR && !WorldSave.has(c, c._idx(lx, topY + 2, lz))) {
       c.data[c._idx(lx, topY + 2, lz)] = B_LEAVES;
     }
   }
@@ -7149,9 +7141,6 @@ class ChunkManager {
       const dx = Math.abs(chunk.cx - pcx);
       const dz = Math.abs(chunk.cz - pcz);
       if (Math.max(dx, dz) > EVICT_DISTANCE) {
-        if (chunk.generated) {
-          chunkStore._saveChunk(key, chunk);
-        }
         evictKeys.push(key);
       }
     }
@@ -14080,6 +14069,7 @@ function showCreateWorldScreen() {
 // --- Main menu button handlers ---
 btnSingleplayer.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (playerSaveActive) { hideAllMenus(); lockPointer(); return; }  // continue the saved world
   showWorldsScreen();
 });
 
@@ -15272,6 +15262,7 @@ function shouldBecomeSource(x, y, z) {
  *  - Spread distance is capped at 7.
  *  - Flow distance corrects itself (if a closer source appears, distance shrinks). */
 function waterFlowTick() {
+  for (const [x, y, z] of WorldSave.restoredWater.splice(0)) trackWater(x, y, z);
   const waterBlocks = [];
   for (const key of waterFlow.activeWater) {
     const parts = key.split(',');
@@ -16775,6 +16766,66 @@ function animate() {
 // Kick off — the loading screen (triggered by lockPointer) handles initial
 // chunk generation. The animate loop runs immediately but the player won't
 // fall because chunks are pre-loaded before pointer lock engages.
+// ===== PLAYER SAVE: position, items and stats =====
+const PLAYER_FIELDS = ['yaw', 'pitch', 'selectedSlot', 'airSupply', 'health', 'hunger',
+  'saturation', 'foodTimer', 'fallDistance', 'xpLevel', 'xpProgress'];
+const SAVED_SLOTS = { inv: playerInventory, armor: armorSlots, craft: craftingGrid,
+  table: ctCraftingGrid, fIn: furnaceInput, fFuel: furnaceFuel, fOut: furnaceOutput };
+
+function snapshotPlayer() {
+  const d = { pos: player.pos.toArray(), gameMode, isFlying, offhand: offhandSlot,
+    carried: carriedItem, burn: furnaceBurnTime, smelt: furnaceSmeltProgress };
+  for (const f of PLAYER_FIELDS) d[f] = player[f];
+  for (const k in SAVED_SLOTS) d[k] = SAVED_SLOTS[k];
+  return d;
+}
+
+function restorePlayer(d) {
+  player.pos.fromArray(d.pos);
+  for (const f of PLAYER_FIELDS) if (d[f] !== undefined) player[f] = d[f];
+  gameMode = d.gameMode; isFlying = d.isFlying;
+  for (const k in SAVED_SLOTS) (d[k] || []).forEach((item, i) => { SAVED_SLOTS[k][i] = item; });
+  offhandSlot = d.offhand || null;
+  if (d.carried) {  // item that was on the cursor goes back into a free slot
+    const free = playerInventory.indexOf(null);
+    if (free >= 0) playerInventory[free] = d.carried; else carriedItem = d.carried;
+  }
+  furnaceBurnTime = d.burn || 0; furnaceSmeltProgress = d.smelt || 0;
+  if (player.health <= 0) {  // closed the game on the death screen: respawn
+    player.health = player.maxHealth; player.hunger = player.maxHunger;
+    player.saturation = 5; player.airSupply = 300; player.fallDistance = 0;
+    spawnPlayer();
+  }
+  updateHotbarUI(); updateHeldBlock(); updateSurvivalUI();
+}
+
+if (WorldSave.player) {
+  try { restorePlayer(WorldSave.player); }
+  catch (e) { WorldSave.blocked = true; console.error('Player save could not be loaded', e); }
+}
+
+let playerSaveActive = !!WorldSave.player;  // becomes true once the world is played
+let lastPlayerJson = JSON.stringify(WorldSave.player);
+function savePlayer() {
+  if (gameStarted) playerSaveActive = true;
+  if (!playerSaveActive) return;
+  const d = snapshotPlayer(), json = JSON.stringify(d);
+  if (json === lastPlayerJson) return;
+  lastPlayerJson = json;
+  WorldSave.player = JSON.parse(json);
+  WorldSave.flush();
+}
+setInterval(savePlayer, 1000);
+window.addEventListener('pagehide', savePlayer);
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePlayer(); });
+
+// Run resetWorld() in the browser console to delete the save and start again.
+window.resetWorld = () => {
+  WorldSave.blocked = true;
+  localStorage.removeItem(WorldSave.KEY);
+  location.reload();
+};
+
 requestAnimationFrame(animate);
 
 </script>
