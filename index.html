@@ -2828,6 +2828,7 @@ const ITEM_PICKAXE_STONE = 149;
 const ITEM_AXE_STONE     = 150;
 const ITEM_SHOVEL_STONE  = 151;
 const ITEM_HOE_STONE     = 152;
+const ITEM_FISHING_ROD   = 153;  // right-click to cast, right-click again to reel in drops
 
 /** Returns true if the given hotbar/catalog ID is an ITEM (not a raw block).
  *  Items have IDs >= 100. Used by placeBlock, makeSlotCanvas, updateHeldBlock,
@@ -2850,7 +2851,7 @@ function isArmor(id) {
 /** Returns the max stack size for an item. Tools and armor = 1, everything
  *  else = 64 (the MC default). */
 function getMaxStackSize(id) {
-  if (isTool(id) || isArmor(id)) return 1;
+  if (isTool(id) || isArmor(id) || id === ITEM_FISHING_ROD) return 1;
   return 64;
 }
 
@@ -2945,6 +2946,7 @@ const BLOCK_NAMES = {
   [ITEM_AXE_STONE]: 'Stone Axe',
   [ITEM_SHOVEL_STONE]: 'Stone Shovel',
   [ITEM_HOE_STONE]: 'Stone Hoe',
+  [ITEM_FISHING_ROD]: 'Fishing Rod',
 };
 
 // Per-block render flags. Glass is transparent + culls inner faces so you can
@@ -3359,6 +3361,7 @@ const ALL_ITEMS = [
   // Ores, ingots, gems, fuel
   ITEM_RAW_IRON, ITEM_RAW_GOLD, ITEM_IRON_INGOT, ITEM_GOLD_INGOT,
   ITEM_DIAMOND, ITEM_COAL, ITEM_FURNACE,
+  ITEM_FISHING_ROD,
   // Tools
   ITEM_SWORD_WOOD, ITEM_SWORD_IRON, ITEM_SWORD_GOLD, ITEM_SWORD_DIAMOND,
   ITEM_SWORD_STONE,
@@ -4287,73 +4290,32 @@ function drawMagma(ctx) {
 
 // --- Crafting table textures (tiles 25=top, 26=side, 27=bottom) ---
 // Top: the 3x3 crafting grid pattern on a dark wood background.
+function paintTableTile(ctx, tileIdx, rows) {
+  const col = { o: '#3b2716', d: '#6b4a2a', m: '#9c6b3c', p: '#b88450', l: '#d4a46c',
+    g: '#4a4a4a', i: '#c9c9c9', r: '#8c2f22' };
+  const tx = (tileIdx % ATLAS_COLS) * TILE_PX, ty = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    ctx.fillStyle = col[ch];
+    ctx.fillRect(tx + x * TILE_PX / 16, ty + y * TILE_PX / 16, TILE_PX / 16, TILE_PX / 16);
+  }));
+}
 function drawCraftingTableTop(ctx) {
-  const tileIdx = 25;
-  const tx = (tileIdx % ATLAS_COLS) * TILE_PX;
-  const ty = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
-  // Dark wood background
-  ctx.fillStyle = '#6b4a2a';
-  ctx.fillRect(tx, ty, TILE_PX, TILE_PX);
-  // Plank texture (horizontal grain)
-  ctx.fillStyle = '#5c3a1e';
-  for (let y = 0; y < TILE_PX; y += 4) {
-    ctx.fillRect(tx, ty + y, TILE_PX, 1);
-  }
-  // The 3x3 crafting grid lines (lighter color)
-  ctx.fillStyle = '#b88450';
-  // Vertical lines at x=5 and x=10 (dividing into 3 columns)
-  ctx.fillRect(tx + 5, ty, 1, TILE_PX);
-  ctx.fillRect(tx + 10, ty, 1, TILE_PX);
-  // Horizontal lines at y=5 and y=10 (dividing into 3 rows)
-  ctx.fillRect(tx, ty + 5, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 10, TILE_PX, 1);
-  // Highlight the grid intersections
-  ctx.fillStyle = '#d4a06a';
-  ctx.fillRect(tx + 5, ty + 5, 1, 1);
-  ctx.fillRect(tx + 10, ty + 5, 1, 1);
-  ctx.fillRect(tx + 5, ty + 10, 1, 1);
-  ctx.fillRect(tx + 10, ty + 10, 1, 1);
+  const edge = 'oooooooooooooooo', rim = 'odmmmmmmmmmmmmdo', gap = 'odmddddddddddmdo';
+  const cell = 'odmdlpdlpdlpdmdo', low = 'odmdppdppdppdmdo';
+  paintTableTile(ctx, 25, [edge, rim, gap, cell, low, gap, cell, low, gap, cell, low, gap, gap, rim,
+    'oddddddddddddddo', edge]);
 }
-
-// Side: planks on top half + dark grid pattern on bottom half (the "tool rack")
 function drawCraftingTableSide(ctx) {
-  const tileIdx = 26;
-  const tx = (tileIdx % ATLAS_COLS) * TILE_PX;
-  const ty = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
-  // Top half: wood planks (lighter)
-  ctx.fillStyle = '#b88450';
-  ctx.fillRect(tx, ty, TILE_PX, 8);
-  ctx.fillStyle = '#9c6b3c';
-  ctx.fillRect(tx, ty, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 3, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 7, TILE_PX, 1);
-  // Bottom half: dark wood with vertical lines (the table leg area)
-  ctx.fillStyle = '#6b4a2a';
-  ctx.fillRect(tx, ty + 8, TILE_PX, 8);
-  ctx.fillStyle = '#5c3a1e';
-  // Vertical "leg" separators
-  ctx.fillRect(tx + 3, ty + 8, 1, 8);
-  ctx.fillRect(tx + 7, ty + 8, 1, 8);
-  ctx.fillRect(tx + 11, ty + 8, 1, 8);
-  // Horizontal border between top and bottom
-  ctx.fillStyle = '#7a5230';
-  ctx.fillRect(tx, ty + 8, TILE_PX, 1);
+  paintTableTile(ctx, 26, [
+    'oooooooooooooooo', 'llllllllllllllll', 'pppppppppppppppp', 'oooooooooooooooo',
+    'odppppppppppppdo', 'odpiiiipppggppdo', 'odpgigippgggppdo', 'odpppddppppdppdo',
+    'odpppddppppdppdo', 'odpppddppppdppdo', 'odppppppppppppdo', 'odmmmmmmmmmmmmdo',
+    'oddoooooooooodo.'.slice(0, 15) + 'o', 'oddo........oddo'.replace(/\./g, 'd'),
+    'oddo........oddo'.replace(/\./g, 'd'), 'oooo' + 'dddddddd' + 'oooo']);
 }
-
-// Bottom: plain wood planks
 function drawCraftingTableBottom(ctx) {
-  const tileIdx = 27;
-  const tx = (tileIdx % ATLAS_COLS) * TILE_PX;
-  const ty = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
-  ctx.fillStyle = '#b88450';
-  ctx.fillRect(tx, ty, TILE_PX, TILE_PX);
-  ctx.fillStyle = '#9c6b3c';
-  ctx.fillRect(tx, ty, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 5, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 10, TILE_PX, 1);
-  ctx.fillRect(tx, ty + 15, TILE_PX, 1);
-  ctx.fillStyle = '#7a5230';
-  ctx.fillRect(tx, ty + 15, TILE_PX, 1);
+  const a = 'ppppmpppppppmppp', seam = 'dddddddddddddddd', hi = 'llllllllllllllll';
+  paintTableTile(ctx, 27, [hi, a, a, a, seam, hi, a, a, a, seam, hi, a, a, a, a, seam]);
 }
 
 /** Draw the oak planks tile (tile 28) — tan wooden board with horizontal grain
@@ -10551,6 +10513,7 @@ document.addEventListener('wheel', (e) => {
 function handleRightClick() {
   // Spectator mode: no block interaction
   if (gameMode === 'spectator') return;
+  if (getHeldItemId() === ITEM_FISHING_ROD) { useFishingRod(); return; }
   // First check if the crosshair is on a door half — if so, toggle it.
   getEyePosition(_eye);
   getLookDirection(_dir);
@@ -11269,7 +11232,7 @@ function drawItemIcon(ctx, itemId, x0, y0, size) {
   const MAT = {
     wood:    { p: '#9c7a4f', d: '#5d4126', h: '#c2a062', a: '#7e5a30' },  // oak planks
     stone:   { p: '#7a7a7a', d: '#3a3a3a', h: '#9a9a9a', a: '#5a5a5a' },  // coblestone dark gray
-    iron:    { p: '#e0e0e0', d: '#a8a8a8', h: '#ffffff', a: '#c0c0c0' },  // bright silver
+    iron:    { p: '#e0e0e0', d: '#5f5f5f', h: '#ffffff', a: '#b4b4b4' },  // bright silver
     gold:    { p: '#fcee4b', d: '#a87c0a', h: '#fff7b0', a: '#dba017' },  // gold yellow
     diamond: { p: '#4fdede', d: '#2ba0a0', h: '#a0f5f5', a: '#3ac4c4' },  // diamond cyan
     leather: { p: '#86543a', d: '#5a3a1e', h: '#b0744e', a: '#6e4128' },  // leather brown
@@ -11332,236 +11295,97 @@ function drawItemIcon(ctx, itemId, x0, y0, size) {
   //     Diagonal blade from top-right (pointed tip) to bottom-left (handle).
   //     Material-colored blade + crossguard, brown handle with pommel. ---
   function drawSword(m) {
-    drawPixelMap([
-      ".............aa.",
-      "............ahd.",
-      "...........ahhd.",
-      "..........dhpd..",
-      ".........hhph...",
-      ".........pphd...",
-      "....ad..aphd....",
-      "....aa.ahpd.....",
-      ".....adhpp......",
-      ".....apahp......",
-      "......aad.......",
-      ".....Ddaap......",
-      "....DL.ddd......",
-      "..aaSd...d......",
-      "..aad...........",
-      "..ddd...........",
-    ], m);
+    drawGear([[9,6],[10,5],[11,4],[12,3],[13,2],[8,7],[7,8],[6,9],[8,6],[9,5],[10,4],[11,3],[12,2],[13,1],[14,1],
+      [3,8],[4,9],[5,10],[6,11],[7,12]], [[2,13],[3,12],[4,11]], m);
   }
-
-  // --- Pickaxe: ∩-shaped head (tips pointing DOWN), vertical handle.
-  //     Head curves like a real pickaxe — center peak at top, tips at bottom. ---
+  const SHAFT = [[2,13],[3,12],[4,11],[5,10],[6,9],[7,8],[8,7],[9,6],[10,5]];
+  function spans(rows) {  // [y, x1, x2] -> pixel list
+    return rows.flatMap(([y, a, b]) => Array.from({ length: b - a + 1 }, (_, i) => [a + i, y]));
+  }
   function drawPickaxe(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "....dppppppd....",  // y=1  head top (center peak)
-      "...dphsppthpd...",  // y=2  head body (with stone spots)
-      "..dphd..s.dphd..",  // y=3  curving down
-      ".dphd......dphd.",  // y=4  tips extending down
-      ".dpd...PP...dpd.",  // y=5  tip ends (pointing down) + handle connector
-      ".......SD.......",  // y=6  handle
-      ".......SD.......",  // y=7
-      ".......SD.......",  // y=8
-      ".......SD.......",  // y=9
-      ".......SD.......",  // y=10
-      ".......SD.......",  // y=11
-      ".......SD.......",  // y=12
-      ".......SD.......",  // y=13
-      ".......SD.......",  // y=14
-      ".......DD.......",  // y=15 handle bottom cap
-    ], m);
+    drawGear(spans([[1,5,9],[2,4,12],[3,9,13],[4,11,13],[5,12,14],[6,12,14],[7,13,14],[8,13,14],[9,13,13],[10,13,13]]), SHAFT, m);
   }
-
-  // --- Axe: L-shaped head on the left, vertical handle on the right.
-  //     Head has a clear blade edge with highlight. ---
   function drawAxe(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "..dddd..........",  // y=1  head top
-      "..dphhd.........",  // y=2  head with highlight
-      ".dppsppd........",  // y=3  head body (stone spot)
-      ".dppaappd.......",  // y=4  head with shading
-      ".dpaappshd......",  // y=5  head lower body
-      "..dpaahdPPPS....",  // y=6  head bottom + handle top
-      "...dddd.SPD.....",  // y=7  head bottom edge + handle
-      "........SPD.....",  // y=8
-      "........SPD.....",  // y=9
-      "........SPD.....",  // y=10
-      "........SPD.....",  // y=11
-      "........SPD.....",  // y=12
-      "........SPD.....",  // y=13
-      "........SPD.....",  // y=14
-      ".........DD.....",  // y=15 handle bottom cap
-    ], m);
+    drawGear(spans([[1,8,10],[2,7,11],[3,6,12],[4,6,13],[5,7,13],[6,11,12]]), SHAFT, m);
   }
-
-  // --- Shovel: square head at top, straight vertical handle.
-  //     Head and handle are both straight (no incline). ---
   function drawShovel(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "...ddddd........",  // y=1  head top (straight, horizontal)
-      "...dphhd........",  // y=2  head with highlight
-      "...dpsppd.......",  // y=3  head body (stone spot)
-      "...dphaapd......",  // y=4  head with shading
-      "...dpaappd......",  // y=5  head lower body
-      "...dpaapd.......",  // y=6  head narrowing
-      "...ddddd........",  // y=7  head bottom (straight)
-      "....SPD.........",  // y=8  handle (straight, vertical, centered)
-      "....SPD.........",  // y=9
-      "....SPD.........",  // y=10
-      "....SPD.........",  // y=11
-      "....SPD.........",  // y=12
-      "....SPD.........",  // y=13
-      "....SPD.........",  // y=14
-      "....SDD.........",  // y=15 handle bottom cap
-    ], m);
+    drawGear(spans([[1,11,13],[2,10,14],[3,9,14],[4,9,13],[5,10,12]]), SHAFT, m);
   }
-
-  // --- Hoe: horizontal blade at top-left, vertical handle going down.
-  //     Blade is a small horizontal bar, handle goes straight down. ---
   function drawHoe(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "..dddd..........",  // y=1  blade top
-      "..dphhd.........",  // y=2  blade with edges
-      ".dppsphd........",  // y=3  blade body (stone spot)
-      "..dppahd........",  // y=4  blade lower
-      "...dpahdPPPS....",  // y=5  blade bottom + handle top
-      "....ddd.SPD.....",  // y=6  blade bottom edge + handle
-      "........SPD.....",  // y=7
-      "........SPD.....",  // y=8
-      "........SPD.....",  // y=9
-      "........SPD.....",  // y=10
-      "........SPD.....",  // y=11
-      "........SPD.....",  // y=12
-      "........SPD.....",  // y=13
-      "........SPD.....",  // y=14
-      ".........DD.....",  // y=15 handle bottom cap
-    ], m);
+    drawGear(spans([[2,6,12],[3,8,13],[4,12,13],[5,12,13]]), SHAFT, m);
   }
 
-  // ============================================================
-  //  ARMOR — improved vanilla Minecraft textures (16x16)
-  // ============================================================
+  // Head pixels get light/shade edges, then a dark outline goes around everything.
+  function drawGear(head, handle, m) {
+    const g = new Map();
+    const key = (x, y) => x + ',' + y;
+    for (const [x, y] of handle) { g.set(key(x, y), HANDLE_LIGHT); g.set(key(x + 1, y), HANDLE_DARK); }
+    const solid = new Set(head.map(([x, y]) => key(x, y)));
+    for (const [x, y] of head) {
+      let c = m.p;
+      if (!solid.has(key(x, y - 1)) || !solid.has(key(x - 1, y))) c = m.h;
+      else if (!solid.has(key(x, y + 1)) || !solid.has(key(x + 1, y))) c = m.a;
+      if (m === MAT.stone && (x * 7 + y * 3) % 5 === 0) c = (y % 2) ? '#6a6a6a' : '#b0b0b0';
+      g.set(key(x, y), c);
+    }
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const c = g.get(key(x, y));
+      if (c) r(x, y, 1, 1, c);
+      else if ([[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => g.has(key(x + dx, y + dy)))) r(x, y, 1, 1, m.d);
+    }
+  }
 
-  // --- Helmet: dome with cheek guards and face opening. ---
+  // Armour: each row lists the left half [from, to]; the right half is mirrored.
+  function mirrored(rows) {
+    return spans(rows.flatMap(([y, a, b]) => [[y, a, b], [y, 15 - b, 15 - a]]));
+  }
+  function drawArmor(rows, m) {
+    const unique = new Map(mirrored(rows).map(p => [p.join(), p]));
+    drawGear([...unique.values()], [], m);
+  }
   function drawHelmet(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "....dddddd......",  // y=1  crown top
-      "...dhppppphd....",  // y=2  crown body
-      "...dphpppphpd...",  // y=3  crown with highlight
-      "..dpppppppppphd.",  // y=4  crown sides flaring
-      "..dppaaaaaappphd",  // y=5  lower crown + cheek guards
-      "..dppd.....dpphd",  // y=6  cheek guards + face opening
-      "..dppd.....dpphd",  // y=7
-      "..dppd.....dpphd",  // y=8
-      "...ddd.....ddd..",  // y=9  bottom edge of cheek guards
-      "................",  // y=10
-      "................",  // y=11
-      "................",  // y=12
-      "................",  // y=13
-      "................",  // y=14
-      "................",  // y=15
-    ], m);
+    drawArmor([[3,5,7],[4,4,7],[5,3,7],[6,3,7],[7,3,7],[8,3,4],[9,3,4],[10,3,4],[11,3,3]], m);
   }
-
-  // --- Chestplate: shoulders, torso, neck hole, side tabs. ---
   function drawChestplate(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "..ddd....ddd....",  // y=1  shoulder tops
-      "..dphd..dphd....",  // y=2  shoulders
-      ".dppppddppppd...",  // y=3  shoulder body + neck gap
-      ".dphpppppphpd...",  // y=4  chest top with highlight
-      ".dppppppppppd...",  // y=5  chest body
-      ".dppaaaaaaappd..",  // y=6  chest with shading
-      ".dppaapppaappd..",  // y=7  chest with center seam
-      ".dppaapppaappd..",  // y=8
-      ".dppppppppppd...",  // y=9  chest lower body
-      ".dppaaaaaappd...",  // y=10 chest bottom
-      "..dddddddddd....",  // y=11 bottom edge
-      "..d..........d..",  // y=12 left/right tabs
-      "..d..........d..",  // y=13
-      "................",  // y=14
-      "................",  // y=15
-    ], m);
+    drawArmor([[2,3,5],[3,2,5],[4,1,7],[5,1,7],[6,1,2],[6,4,7],[7,4,7],[8,4,7],[9,4,7],[10,4,7],[11,4,7],[12,4,7],[13,5,7]], m);
   }
-
-  // --- Leggings: waistband, hip, two legs with center gap. ---
   function drawLeggings(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "...dddddddd.....",  // y=1  waistband top
-      "...dpppppppd....",  // y=2  waistband body
-      "...dphhhhhppd...",  // y=3  waistband highlight
-      "...dpppppppppd..",  // y=4  hip area
-      "...dpaapppaapd..",  // y=5  hip with shading
-      "....dppd.dppd...",  // y=6  legs split
-      "....dppd.dppd...",  // y=7
-      "....dppd.dppd...",  // y=8
-      "....dppd.dppd...",  // y=9
-      "....dppd.dppd...",  // y=10
-      "....dppd.dppd...",  // y=11
-      "....dppd.dppd...",  // y=12
-      "....dppd.dppd...",  // y=13
-      "....ddd..ddd....",  // y=14 leg cuffs
-      "................",  // y=15
-    ], m);
+    drawArmor([[2,4,7],[3,4,7],[4,4,7],[5,4,7],[6,4,6],[7,4,6],[8,4,6],[9,4,6],[10,4,6],[11,4,6],[12,4,6],[13,4,6]], m);
+  }
+  function drawBoots(m) {
+    drawArmor([[5,3,5],[6,3,5],[7,3,5],[8,3,5],[9,3,5],[10,3,5],[11,2,5],[12,2,5],[13,2,5]], m);
   }
 
-  // --- Boots: two L-shaped boots with soles. ---
-  function drawBoots(m) {
-    drawPixelMap([
-      "................",  // y=0
-      "................",  // y=1
-      "................",  // y=2
-      "................",  // y=3
-      "..ddd.....ddd...",  // y=4  boot tops
-      "..dphd...dphd...",  // y=5  boot shafts
-      "..dpppd..dpppd..",  // y=6
-      "..dpppd..dpppd..",  // y=7
-      "..dpppd..dpppd..",  // y=8
-      "..dpppd..dpppd..",  // y=9
-      "..dpppd..dpppd..",  // y=10
-      ".dddddd..dddddd.",  // y=11 ankle bend + foot top
-      ".dhhppd..dhhppd.",  // y=12 foot body with highlight
-      ".dppppddddpppd..",  // y=13 foot body extending forward
-      ".dppppppppppppd.",  // y=14 sole
-      ".dddddddddddddd.",  // y=15 sole bottom
-    ], m);
+  // Bucket: symmetric metal pail, optionally filled with water
+  function drawBucket(water) {
+    const rows = ["....kkkk", "...k....", "..kkkkkk", "..khwwww", "..klwwww", "..klmmmm", "...klmmm", "...klmmm", "...klmmm", "....klmm", "....kkkk"];
+    const fill = water ? "#3d7ee8" : "#4a4a4a";
+    const col = { k: "#333333", h: "#ffffff", l: "#e4e4e4", m: "#b9b9b9", w: fill };
+    rows.forEach((row, i) => {
+      [...row].forEach((ch, x) => {
+        if (!col[ch]) return;
+        r(x, i + 3, 1, 1, col[ch]);
+        r(15 - x, i + 3, 1, 1, ch === "h" || ch === "l" ? "#8a8a8a" : col[ch]);
+      });
+    });
+    if (water) { r(5, 6, 3, 1, "#8cc0ff"); r(9, 7, 2, 1, "#2457b8"); }
   }
+
   // --- Dispatch ---
   if (itemId === ITEM_WATER_BUCKET) {
-    r(4, 4, 8, 1, '#a8a8a8'); r(4, 5, 8, 1, '#c0c0c0');
-    r(5, 6, 7, 1, '#c0c0c0'); r(5, 7, 7, 1, '#b0b0b0');
-    r(5, 8, 7, 1, '#a8a8a8'); r(6, 9, 6, 1, '#a8a8a8');
-    r(6, 10, 6, 1, '#989898'); r(6, 11, 6, 1, '#888888');
-    r(7, 12, 4, 1, '#787878');
-    r(5, 3, 1, 1, '#787878'); r(10, 3, 1, 1, '#787878');
-    r(5, 2, 6, 1, '#787878');
-    r(4, 5, 1, 3, '#d8d8d8'); r(5, 6, 1, 2, '#d0d0d0');
-    r(5, 5, 7, 1, '#2a6fdb'); r(6, 6, 6, 1, '#3d88ee');
-    r(7, 5, 2, 1, '#5da0ff'); r(9, 6, 2, 1, '#5da0ff');
-    r(11, 5, 1, 1, '#1f56b0'); r(11, 6, 1, 1, '#1f56b0');
+    drawBucket(true);
   } else if (itemId === ITEM_BUCKET) {
-    r(4, 4, 8, 1, '#a8a8a8'); r(4, 5, 8, 1, '#c0c0c0');
-    r(5, 6, 7, 1, '#c0c0c0'); r(5, 7, 7, 1, '#b0b0b0');
-    r(5, 8, 7, 1, '#a8a8a8'); r(6, 9, 6, 1, '#a8a8a8');
-    r(6, 10, 6, 1, '#989898'); r(6, 11, 6, 1, '#888888');
-    r(7, 12, 4, 1, '#787878');
-    r(5, 3, 1, 1, '#787878'); r(10, 3, 1, 1, '#787878');
-    r(5, 2, 6, 1, '#787878');
-    r(4, 5, 1, 3, '#d8d8d8'); r(5, 6, 1, 2, '#d0d0d0');
-    r(5, 5, 7, 1, '#606060'); r(6, 6, 6, 1, '#505050');
+    drawBucket(false);
+  } else if (itemId === ITEM_FISHING_ROD) {
+    for (let i = 0; i < 12; i++) r(2 + i, 13 - i, 2, 1, i < 4 ? HANDLE_DARK : HANDLE_LIGHT);
+    r(14, 3, 1, 8, '#e8e8e8');               // line
+    r(13, 11, 3, 1, '#d8342c'); r(13, 12, 3, 1, '#f4f4f4');  // bobber
   } else if (isTool(itemId)) {
     const m = matOf(itemId);
     // Determine tool type by base ID (102=sword, 106=pickaxe, 110=axe, 114=shovel, 118=hoe)
-    const base = Math.floor((itemId - ITEM_SWORD_WOOD) / 4) * 4 + ITEM_SWORD_WOOD;
+    const base = (itemId >= ITEM_SWORD_STONE && itemId <= ITEM_HOE_STONE)
+      ? [ITEM_SWORD_WOOD, ITEM_PICKAXE_WOOD, ITEM_AXE_WOOD, ITEM_SHOVEL_WOOD, ITEM_HOE_WOOD][itemId - ITEM_SWORD_STONE]
+      : Math.floor((itemId - ITEM_SWORD_WOOD) / 4) * 4 + ITEM_SWORD_WOOD;
     if (base === ITEM_SWORD_WOOD) drawSword(m);
     else if (base === ITEM_PICKAXE_WOOD) drawPickaxe(m);
     else if (base === ITEM_AXE_WOOD) drawAxe(m);
@@ -11988,6 +11812,9 @@ const CRAFTING_RECIPES = [
   { pattern: [['MATERIAL', 'MATERIAL', null], [null, ITEM_STICK, null], [null, ITEM_STICK, null]], result: { toolType: 'hoe', count: 1 }, toolResult: true },
   // Hoe: mirrored variant (right side)
   { pattern: [[null, 'MATERIAL', 'MATERIAL'], [null, ITEM_STICK, null], [null, ITEM_STICK, null]], result: { toolType: 'hoe', count: 1 }, toolResult: true },
+
+  // Fishing rod: 3 sticks on a diagonal + 2 iron ingots as the line and hook
+  { pattern: [[null, null, ITEM_STICK], [null, ITEM_STICK, ITEM_IRON_INGOT], [ITEM_STICK, null, ITEM_IRON_INGOT]], result: { id: ITEM_FISHING_ROD, count: 1 } },
 
   // --- Armor recipes (3x3, shaped) ---
   // Iron/Gold/Diamond armor (no wood/stone/leather tiers — only ingots/gems).
@@ -16460,6 +16287,57 @@ function spawnItemEntity(itemId, x, y, z, vel, count = 1) {
   });
 }
 
+// ===== FISHING ROD: cast a hook, then reel in the drops near it =====
+let fishingHook = null;
+const HOOK_GRAB_RADIUS = 3;
+
+function removeHook() {
+  if (!fishingHook) return;
+  for (const obj of [fishingHook.mesh, fishingHook.line]) {
+    scene.remove(obj); obj.geometry.dispose(); obj.material.dispose();
+  }
+  fishingHook = null;
+}
+
+function useFishingRod() {
+  if (fishingHook) {  // reel in
+    for (const it of activeItems) {
+      if (it.mesh.position.distanceTo(fishingHook.mesh.position) <= HOOK_GRAB_RADIUS) it.pulled = true;
+    }
+    removeHook();
+    return;
+  }
+  const eye = new THREE.Vector3(), dir = new THREE.Vector3();
+  getEyePosition(eye); getLookDirection(dir);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15),
+    new THREE.MeshBasicMaterial({ color: 0xd8342c }));
+  mesh.position.copy(eye).addScaledVector(dir, 0.5);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([eye, mesh.position]),
+    new THREE.LineBasicMaterial({ color: 0xeeeeee }));
+  line.frustumCulled = false;
+  scene.add(mesh, line);
+  fishingHook = { mesh, line, vel: dir.clone().multiplyScalar(18), stuck: false };
+}
+
+function updateFishingHook(dt) {
+  const h = fishingHook;
+  if (!h) return;
+  const pos = h.mesh.position;
+  if (getHeldItemId() !== ITEM_FISHING_ROD || player.isDead || pos.distanceTo(player.pos) > 32) return removeHook();
+  if (!h.stuck) {
+    h.vel.y -= 15 * dt;
+    const step = h.vel.clone().multiplyScalar(dt / 4);
+    for (let i = 0; i < 4 && !h.stuck; i++) {
+      const next = pos.clone().add(step);
+      const b = world.get(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z));
+      if (b === B_AIR) pos.copy(next); else h.stuck = true;
+    }
+  }
+  const eye = new THREE.Vector3();
+  getEyePosition(eye); eye.y -= 0.3;
+  h.line.geometry.setFromPoints([eye, pos]);
+}
+
 /**
  * Update all item entities: physics, rotation, lifetime, pickup.
  * Called from animate() every frame, parallel to updateParticles.
@@ -16473,6 +16351,7 @@ function spawnItemEntity(itemId, x, y, z, vel, count = 1) {
  *     the bob offset shifted the position enough to fail the collision check.
  */
 function updateItemEntities(dt) {
+  updateFishingHook(dt);
   if (activeItems.length === 0) return;
 
   const px = player.pos.x;
@@ -16495,7 +16374,13 @@ function updateItemEntities(dt) {
       continue;
     }
 
-    if (it.onGround) {
+    if (it.pulled) {
+      // === REELED IN: fly to the player ===
+      const to = new THREE.Vector3(px, py, pz).sub(it.mesh.position);
+      it.mesh.position.addScaledVector(to.normalize(), Math.min(14 * dt, 1));
+      it.mesh.quaternion.copy(camera.quaternion);
+      it.onGround = false; it.vel.set(0, 0, 0);
+    } else if (it.onGround) {
       // === AT REST: hover + spin, no gravity ===
       // Check if the block below is STILL solid (player might have dug it).
       const checkBx = Math.floor(it.mesh.position.x);
@@ -16569,6 +16454,8 @@ function updateItemEntities(dt) {
           it.mesh.geometry.dispose();
           it.mesh.material.dispose();
           activeItems.splice(i, 1);
+        } else {
+          it.pulled = false;  // inventory full: let it drop
         }
       }
     }
