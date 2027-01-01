@@ -10898,6 +10898,8 @@ function blockToItemId(blockId) {
   if (blockId === B_DIAMOND_ORE) return ITEM_DIAMOND;
   // Furnace drops itself (as item, which places the block).
   if (blockId === B_FURNACE) return ITEM_FURNACE;
+  // Either half of a door drops the one door item (the bottom half's ID).
+  if (blockId === B_DOOR_B_T) return B_DOOR_B_B;
   return blockId;
 }
 
@@ -16536,6 +16538,10 @@ function restorePlayer(d) {
   gameMode = d.gameMode; isFlying = d.isFlying;
   for (const k in SAVED_SLOTS) (d[k] || []).forEach((item, i) => { SAVED_SLOTS[k][i] = item; });
   offhandSlot = d.offhand || null;
+  // Turn door-top items collected before the drop fix into normal doors
+  for (const item of [...Object.values(SAVED_SLOTS).flat(), offhandSlot, d.carried]) {
+    if (item && item.id === B_DOOR_B_T) item.id = B_DOOR_B_B;
+  }
   if (d.carried) {  // item that was on the cursor goes back into a free slot
     const free = playerInventory.indexOf(null);
     if (free >= 0) playerInventory[free] = d.carried; else carriedItem = d.carried;
