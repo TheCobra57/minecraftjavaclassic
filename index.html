@@ -14375,7 +14375,7 @@ vmScene.add(heldItemMesh);
 //
 // All sizes are in "voxel" units where 1 voxel ≈ 0.04 world units.
 
-const VOXEL_ITEM = 0.038;  // size of one icon pixel in world units
+const VOXEL_ITEM = 0.031;  // size of one icon pixel in world units
 
 /** Build the held model from the item's 16x16 icon, one voxel per pixel, so the
  *  hand and the hotbar always show the same texture. */
@@ -14412,7 +14412,9 @@ function buildItemModel(itemId) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }));
-  mesh.rotation.z = -0.30;  // cancel the group's roll: the icon already sits at an angle
+  // Minecraft's first-person pose: turned almost side-on, so the thickness shows and
+  // the head points away from the player. Tools lean forward, other items stay level.
+  mesh.rotation.set(0, -1.36, flip ? -0.44 : 0.17);
   return mesh;
 }
 
@@ -14425,8 +14427,8 @@ heldToolGroup.visible = false;
 //   • Positioned in the bottom-right corner, partially clipping off-screen
 //   • 3D rotation gives the "sucked into screen" angled look
 //   • Z-rotation tilts head→upper-left, handle→lower-right
-heldToolGroup.position.set(0.58, -0.33, -1.05);
-heldToolGroup.rotation.set(-0.10, -0.55, 0.42);
+heldToolGroup.position.set(0.50, -0.27, -0.80);
+heldToolGroup.rotation.set(0, 0, 0);
 vmScene.add(heldToolGroup);
 
 // Track the currently-built tool model so we can dispose it when switching items.
@@ -14651,9 +14653,9 @@ function updateViewmodel(dt) {
   // Same bob + punch swing as the 2D item. The 3D model is a child of
   // heldToolGroup; the group's rotation carries the punch swing.
   // Base rotation: X=tilt forward, Y=angle to show 3D depth, Z=tilt right.
-  heldToolGroup.position.x = 0.58 + vm.bobX * 0.5;
-  heldToolGroup.position.y = -0.33 + vm.bobY * 0.5;
-  heldToolGroup.rotation.set(-0.35, -0.45, 0.30 + itemPunchRotZ + itemBreakRotZ);
+  heldToolGroup.position.x = 0.50 + vm.bobX * 0.5;
+  heldToolGroup.position.y = -0.27 + vm.bobY * 0.5;
+  heldToolGroup.rotation.set(itemPunchRotZ + itemBreakRotZ, 0, 0);  // swing forward and back
   heldToolGroup.renderOrder = 10;
 
   // --- Held block (3D cube, for blocks only) ---
