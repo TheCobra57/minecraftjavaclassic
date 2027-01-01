@@ -12750,34 +12750,6 @@ function setupMobileSlotSelection(panelEl) {
       handleSlotClick(slotType, slotIndex, 0, false);
       return;
     }
-    if (slotType === 'crafting' || slotType === 'ct-crafting' ||
-        slotType === 'furnace-input' || slotType === 'furnace-fuel') {
-      // Crafting/furnace grid slots: tapping moves the item to the first empty
-      // inventory slot (hotbar first, then main). This matches Bedrock's
-      // "tap to return to inventory" behavior and avoids needing the
-      // select-then-apply flow for grid cleanup.
-      clearMobileSlotSelection();
-      const slot = getSlot(slotType, slotIndex);
-      if (slot && slot.id !== B_AIR && slot.count > 0) {
-        // Find the first empty slot: hotbar 0..8, then main 9..35
-        let dest = -1;
-        for (let i = 0; i < 36; i++) {
-          if (!playerInventory[i]) { dest = i; break; }
-        }
-        if (dest >= 0) {
-          playerInventory[dest] = { id: slot.id, count: slot.count };
-          setSlot(slotType, slotIndex, null);
-          refreshAllSlots();
-          updateCarriedItemUI();
-          updateStatusText();
-          playSound('buttonpress.mp3', 0.3, 1.1);
-        } else {
-          // Inventory full — fall back to picking it up on the cursor
-          handleSlotClick(slotType, slotIndex, 0, false);
-        }
-      }
-      return;
-    }
     if (slotType === 'destroy') {
       // Destroy slot: tap to destroy carried item
       clearMobileSlotSelection();
@@ -12915,6 +12887,7 @@ function toggleInventory() {
     // Close: hide overlay, drop any carried item (creative discards it)
     inventoryEl.classList.add('hidden');
     document.getElementById('hud').classList.remove('hidden-hotbar');
+    if (gameMode === 'survival' && carriedItem && addItemToInventory(carriedItem.id, carriedItem.count)) updateHotbarUI();
     carriedItem = null;
     updateCarriedItemUI();
     // Try to re-engage pointer lock directly (don't show the start overlay).
@@ -12992,6 +12965,8 @@ function closeCraftingTable() {
   craftingTableOverlayEl.classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden-hotbar');
   // Drop any carried item (items left in the 3x3 grid stay there for next time)
+  // Put an item still held on the cursor back into the inventory instead of losing it
+  if (carriedItem && addItemToInventory(carriedItem.id, carriedItem.count)) updateHotbarUI();
   carriedItem = null;
   updateCarriedItemUI();
   // Re-engage pointer lock
@@ -13093,6 +13068,8 @@ function closeFurnace() {
   isFurnaceOpen = false;
   furnaceOverlayEl.classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden-hotbar');
+  // Put an item still held on the cursor back into the inventory instead of losing it
+  if (carriedItem && addItemToInventory(carriedItem.id, carriedItem.count)) updateHotbarUI();
   carriedItem = null;
   updateCarriedItemUI();
   // Re-engage pointer lock
