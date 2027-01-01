@@ -11407,23 +11407,10 @@ function drawItemIcon(ctx, itemId, x0, y0, size) {
       r(5 + i, 11 - i, 1, 1, '#b88450');  // highlight edge
     }
   } else if (itemId === ITEM_CRAFTING_TABLE) {
-    // Crafting table: mini version of the block's top texture
-    // Dark wood background with grid lines
-    r(2, 2, 12, 12, '#6b4a2a');    // dark wood base
-    r(2, 2, 12, 1, '#5c3a1e');     // top edge
-    r(2, 13, 12, 1, '#5c3a1e');    // bottom edge
-    r(2, 2, 1, 12, '#5c3a1e');     // left edge
-    r(13, 2, 1, 12, '#5c3a1e');    // right edge
-    // Grid lines (lighter)
-    r(6, 2, 1, 12, '#b88450');     // vertical line 1
-    r(9, 2, 1, 12, '#b88450');     // vertical line 2
-    r(2, 6, 12, 1, '#b88450');     // horizontal line 1
-    r(2, 9, 12, 1, '#b88450');     // horizontal line 2
-    // Grid intersection highlights
-    r(6, 6, 1, 1, '#d4a06a');
-    r(9, 6, 1, 1, '#d4a06a');
-    r(6, 9, 1, 1, '#d4a06a');
-    r(9, 9, 1, 1, '#d4a06a');
+    const t = BLOCK_TILES[B_CRAFTING_TABLE].side;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(atlasCanvas, (t % ATLAS_COLS) * TILE_PX, Math.floor(t / ATLAS_COLS) * TILE_PX,
+      TILE_PX, TILE_PX, x0 + 2 * px, y0 + 2 * px, 12 * px, 12 * px);
   } else if (itemId === ITEM_RAW_IRON) {
     // Raw iron: pinkish-tan chunk with dark bits
     r(3, 4, 10, 8, '#d8a890');     // main blob
@@ -11476,16 +11463,10 @@ function drawItemIcon(ctx, itemId, x0, y0, size) {
     r(5, 5, 2, 2, '#3a3a3a');      // shiny bit
     r(9, 7, 2, 2, '#3a3a3a');      // another shiny bit
   } else if (itemId === ITEM_FURNACE) {
-    // Furnace: mini version of the block
-    r(2, 2, 12, 12, '#6a6a6a');    // stone base
-    r(2, 2, 12, 1, '#4a4a4a');     // top edge
-    r(2, 13, 12, 1, '#4a4a4a');    // bottom edge
-    r(2, 2, 1, 12, '#4a4a4a');     // left edge
-    r(13, 2, 1, 12, '#4a4a4a');    // right edge
-    // Furnace opening
-    r(5, 7, 6, 4, '#1a1a1a');      // dark hole
-    r(6, 10, 4, 1, '#c44');        // fire glow
-    r(7, 10, 2, 1, '#f84');        // bright fire
+    const t = BLOCK_TILES[B_FURNACE].side;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(atlasCanvas, (t % ATLAS_COLS) * TILE_PX, Math.floor(t / ATLAS_COLS) * TILE_PX,
+      TILE_PX, TILE_PX, x0 + 2 * px, y0 + 2 * px, 12 * px, 12 * px);
   }
 }
 
@@ -14394,148 +14375,45 @@ vmScene.add(heldItemMesh);
 //
 // All sizes are in "voxel" units where 1 voxel ≈ 0.04 world units.
 
-const VOXEL = 0.045;  // size of one model pixel in world units
+const VOXEL_ITEM = 0.038;  // size of one icon pixel in world units
 
-/** Create a MeshBasicMaterial with vertex-color baked face shading.
- *  @param colorHex — base color (e.g. '#d8d8d8' for iron)
- *  @returns a material with vertexColors enabled */
-function makeToolMaterial(colorHex) {
-  return new THREE.MeshBasicMaterial({
-    color: new THREE.Color(colorHex),
-    vertexColors: true,
-    side: THREE.FrontSide,
-  });
-}
-
-/** Add a box (voxel cuboid) to a tool group with baked face shading.
- *  @param group — THREE.Group to add to
- *  @param cx, cy, cz — center position in voxel units
- *  @param sx, sy, sz — size in voxel units
- *  @param colorHex — base color
- *  The 6 faces get brightness: top=1.0, bottom=0.5, +Z(side)=0.86, -Z(side)=0.86,
- *  +X(sideX)=0.62, -X(sideX)=0.62 — matching vanilla MC's directional shading. */
-function addVoxel(group, cx, cy, cz, sx, sy, sz, colorHex) {
-  const geo = new THREE.BoxGeometry(sx * VOXEL, sy * VOXEL, sz * VOXEL);
-  // BoxGeometry face order: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z (4 verts each)
-  const shades = [0.62, 0.62, 1.0, 0.5, 0.86, 0.86];
-  const colors = new Float32Array(24 * 3);
-  for (let f = 0; f < 6; f++) {
-    const b = shades[f];
-    for (let i = 0; i < 4; i++) {
-      const v = f * 4 + i;
-      colors[v * 3] = b;
-      colors[v * 3 + 1] = b;
-      colors[v * 3 + 2] = b;
+/** Build the held model from the item's 16x16 icon, one voxel per pixel, so the
+ *  hand and the hotbar always show the same texture. */
+function buildItemModel(itemId) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 16;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  drawItemIcon(ctx, itemId, 0, 0, 16);
+  const data = ctx.getImageData(0, 0, 16, 16).data;
+  const solid = (x, y) => x >= 0 && x < 16 && y >= 0 && y < 16 && data[(y * 16 + x) * 4 + 3] > 127;
+  // Tools and the rod are mirrored so the head points up and into the screen
+  const flip = isTool(itemId) || itemId === ITEM_FISHING_ROD;
+  const pos = [], col = [], color = new THREE.Color();
+  const box = new THREE.BoxGeometry(VOXEL_ITEM, VOXEL_ITEM, VOXEL_ITEM).toNonIndexed();
+  const verts = box.attributes.position;
+  const shades = [0.62, 0.62, 1.0, 0.5, 0.86, 0.86];           // +X -X +Y -Y +Z -Z
+  const side = [[1, 0], [-1, 0], [0, -1], [0, 1]];             // neighbour covering each side face
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (!solid(x, y)) continue;
+    const i = (y * 16 + x) * 4;
+    const dx = flip ? -1 : 1;
+    for (let f = 0; f < 6; f++) {
+      if (f < 4 && solid(x + side[f][0] * dx, y + side[f][1])) continue;  // hidden face
+      color.setRGB(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, THREE.SRGBColorSpace);
+      for (let v = f * 6; v < f * 6 + 6; v++) {
+        pos.push(verts.getX(v) + ((flip ? 15 - x : x) - 7.5) * VOXEL_ITEM,
+          verts.getY(v) + (7.5 - y) * VOXEL_ITEM, verts.getZ(v));
+        col.push(color.r * shades[f], color.g * shades[f], color.b * shades[f]);
+      }
     }
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mesh = new THREE.Mesh(geo, makeToolMaterial(colorHex));
-  mesh.position.set(cx * VOXEL, cy * VOXEL, cz * VOXEL);
-  group.add(mesh);
-}
-
-/** Resolve the material color hex for a tool/armor item ID. */
-function toolMaterialColor(itemId) {
-  const MAT_COLORS = {
-    wood:    '#9c7a4f',
-    stone:   '#7a7a7a',
-    iron:    '#e0e0e0',
-    gold:    '#fcee4b',
-    diamond: '#4fdede',
-    leather: '#86543a',
-  };
-  const tier = getToolMaterial(itemId);  // 'wood'|'stone'|'iron'|'gold'|'diamond'
-  return MAT_COLORS[tier] || MAT_COLORS.iron;
-}
-
-/** Build a 3D sword model: solid blade + crossguard + handle + pommel.
- *  Modeled centered around the origin (y=0 = middle of the sword).
- *  The viewmodel rotation tilts it into the held pose.
- *  All parts are 2 voxels thick in Z for a chunky 3D look. */
-function buildSwordModel(headColor) {
-  const g = new THREE.Group();
-  const HANDLE = '#82582e';
-  // Sword spans y=-6 (pommel) to y=+6 (blade tip), centered at origin.
-  // Blade: 2 wide × 6 long × 2 thick, from y=1 to y=7
-  addVoxel(g, 0, 4, 0, 2, 6, 2, headColor);
-  // Crossguard: 5 wide × 1 tall × 2 thick, at y=0.5
-  addVoxel(g, 0, 0.5, 0, 5, 1, 2, headColor);
-  // Handle: 1 wide × 3 long × 2 thick, from y=-1.5 to y=1.5 (brown)
-  addVoxel(g, 0, -1.5, 0, 1, 3, 2, HANDLE);
-  // Pommel: 2×1×2 at y=-3.5
-  addVoxel(g, 0, -3.5, 0, 2, 1, 2, headColor);
-  return g;
-}
-
-/** Build a 3D pickaxe model: handle (vertical) + curved head at top.
- *  Head has two prongs curving down (∩ shape). */
-function buildPickaxeModel(headColor) {
-  const g = new THREE.Group();
-  const HANDLE = '#82582e';
-  // Handle: vertical, 10 voxels tall, centered at x=0
-  addVoxel(g, 0, -1, 0, 2, 10, 2, HANDLE);
-  // Head: center bar at top
-  addVoxel(g, 0, 5, 0, 8, 2, 2, headColor);
-  // Left prong curving down
-  addVoxel(g, -4, 4, 0, 2, 2, 2, headColor);
-  addVoxel(g, -4.5, 3, 0, 1, 2, 2, headColor);
-  // Right prong curving down
-  addVoxel(g, 4, 4, 0, 2, 2, 2, headColor);
-  addVoxel(g, 4.5, 3, 0, 1, 2, 2, headColor);
-  return g;
-}
-
-/** Build a 3D axe model: vertical handle + L-shaped head on the left. */
-function buildAxeModel(headColor) {
-  const g = new THREE.Group();
-  const HANDLE = '#82582e';
-  // Handle: vertical, 10 voxels tall
-  addVoxel(g, 1, -1, 0, 2, 10, 2, HANDLE);
-  // Axe head: L-shape on the left side of the handle
-  // Top bar
-  addVoxel(g, -2, 5, 0, 5, 2, 2, headColor);
-  // Body
-  addVoxel(g, -2, 3, 0, 5, 2, 2, headColor);
-  // Bottom (narrowing)
-  addVoxel(g, -1.5, 1, 0, 4, 2, 2, headColor);
-  return g;
-}
-
-/** Build a 3D shovel model: vertical handle + square head at top. */
-function buildShovelModel(headColor) {
-  const g = new THREE.Group();
-  const HANDLE = '#82582e';
-  // Handle: vertical, 10 voxels tall
-  addVoxel(g, 0, -2, 0, 2, 10, 2, HANDLE);
-  // Head: square block at top
-  addVoxel(g, 0, 4, 0, 5, 4, 2, headColor);
-  return g;
-}
-
-/** Build a 3D hoe model: vertical handle + small horizontal blade at top. */
-function buildHoeModel(headColor) {
-  const g = new THREE.Group();
-  const HANDLE = '#82582e';
-  // Handle: vertical, 10 voxels tall
-  addVoxel(g, 1, -1, 0, 2, 10, 2, HANDLE);
-  // Blade: horizontal bar at top-left
-  addVoxel(g, -2, 5, 0, 5, 2, 2, headColor);
-  addVoxel(g, -2, 3, 0, 4, 2, 2, headColor);
-  return g;
-}
-
-/** Build a 3D model for a tool item ID. Returns a THREE.Group or null. */
-function buildToolModel(itemId) {
-  const headColor = toolMaterialColor(itemId);
-  const toolType = getToolClass(itemId);  // 'sword'|'pickaxe'|'axe'|'shovel'|'hoe'
-  switch (toolType) {
-    case 'sword':   return buildSwordModel(headColor);
-    case 'pickaxe': return buildPickaxeModel(headColor);
-    case 'axe':     return buildAxeModel(headColor);
-    case 'shovel':  return buildShovelModel(headColor);
-    case 'hoe':     return buildHoeModel(headColor);
-    default:        return null;
-  }
+  box.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }));
+  mesh.rotation.z = -0.30;  // cancel the group's roll: the icon already sits at an angle
+  return mesh;
 }
 
 // --- Held 3D tool mesh (Group, rebuilt per item) ---
@@ -14547,7 +14425,7 @@ heldToolGroup.visible = false;
 //   • Positioned in the bottom-right corner, partially clipping off-screen
 //   • 3D rotation gives the "sucked into screen" angled look
 //   • Z-rotation tilts head→upper-left, handle→lower-right
-heldToolGroup.position.set(0.72, -0.50, -1.05);
+heldToolGroup.position.set(0.58, -0.33, -1.05);
 heldToolGroup.rotation.set(-0.10, -0.55, 0.42);
 vmScene.add(heldToolGroup);
 
@@ -14620,53 +14498,36 @@ function updateHeldBlock() {
   // --- A block or item is held: hide the fist ---
   armMesh.visible = false;
 
-  if (isItem(heldId)) {
-    // --- Tools (sword/pickaxe/axe/shovel/hoe): render as 3D model ---
-    const toolModel = buildToolModel(heldId);
-    if (toolModel) {
-      // Dispose previous model
-      if (currentToolModel) {
-        heldToolGroup.remove(currentToolModel);
-        currentToolModel.traverse((obj) => {
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) obj.material.dispose();
-        });
-      }
-      currentToolModel = toolModel;
-      heldToolGroup.add(toolModel);
-      heldToolGroup.visible = true;
-      return;
+  // Crafting table and furnace items are held as the cube they place
+  const blockId = heldId === ITEM_CRAFTING_TABLE ? B_CRAFTING_TABLE
+    : heldId === ITEM_FURNACE ? B_FURNACE : heldId;
+
+  if (isItem(blockId)) {
+    if (currentToolModel) {
+      heldToolGroup.remove(currentToolModel);
+      currentToolModel.geometry.dispose();
+      currentToolModel.material.dispose();
     }
-    // --- Non-tool items (buckets, sticks, etc): render as 2D sprite ---
-    const ctx = heldItemCanvas.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, 32, 32);
-    drawItemIcon(ctx, heldId, 0, 0, 32);
-    heldItemTexture.needsUpdate = true;
-    heldItemMesh.visible = true;
+    currentToolModel = buildItemModel(blockId);
+    heldToolGroup.add(currentToolModel);
+    heldToolGroup.visible = true;
     return;
   }
 
   // --- Block: render as a 3D cube with the block's atlas texture ---
-  const blockId = heldId;
   heldBlockMesh.visible = true;
   const tiles = BLOCK_TILES[blockId];
   if (!tiles) { heldBlockMesh.visible = false; return; }
-  // Use the side tile for all faces (simpler, looks good at small scale).
-  const tileIdx = tiles.side;
-  const uvRect = TILE_UV[tileIdx];
+  // Each face gets its own tile, as placed in the world. UVs are rebuilt from the
+  // unit square every time (remapping the previous values corrupted the texture).
+  const faces = [tiles.side, tiles.side, tiles.top, tiles.bottom, tiles.side, tiles.side];
+  const corners = [[0, 1], [1, 1], [0, 0], [1, 0]];
   const uvs = heldBlockGeo.attributes.uv;
-  for (let face = 0; face < 6; face++) {
-    for (let i = 0; i < 4; i++) {
-      const idx = face * 4 + i;
-      const u = uvs.getX(idx);
-      const v = uvs.getY(idx);
-      uvs.setXY(idx,
-        uvRect.u0 + (uvRect.u1 - uvRect.u0) * u,
-        uvRect.v0 + (uvRect.v1 - uvRect.v0) * v
-      );
-    }
-  }
+  faces.forEach((tileIdx, face) => {
+    const uvRect = TILE_UV[tileIdx];
+    corners.forEach(([u, v], i) => uvs.setXY(face * 4 + i,
+      uvRect.u0 + (uvRect.u1 - uvRect.u0) * u, uvRect.v0 + (uvRect.v1 - uvRect.v0) * v));
+  });
   uvs.needsUpdate = true;
   // Pick the material based on transparency flags (glass/foliage/water get
   // the transparent material; everything else uses the opaque one).
@@ -14790,8 +14651,8 @@ function updateViewmodel(dt) {
   // Same bob + punch swing as the 2D item. The 3D model is a child of
   // heldToolGroup; the group's rotation carries the punch swing.
   // Base rotation: X=tilt forward, Y=angle to show 3D depth, Z=tilt right.
-  heldToolGroup.position.x = 0.72 + vm.bobX * 0.5;
-  heldToolGroup.position.y = -0.50 + vm.bobY * 0.5;
+  heldToolGroup.position.x = 0.58 + vm.bobX * 0.5;
+  heldToolGroup.position.y = -0.33 + vm.bobY * 0.5;
   heldToolGroup.rotation.set(-0.35, -0.45, 0.30 + itemPunchRotZ + itemBreakRotZ);
   heldToolGroup.renderOrder = 10;
 
